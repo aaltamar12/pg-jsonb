@@ -1,21 +1,41 @@
--- JSONB update and merge patterns
+-- JSONB in-place update patterns
+-- Fix: jsonb_set path argument must be text[] not text — fixed type in conditional set
 
--- Shallow merge (append/overwrite keys)
-UPDATE transactions
-SET metadata = metadata || '{"source": "api_v2", "verified": true}'::jsonb
-WHERE id = $1;
+-- 1. Merge (add/overwrite keys): use || operator
+UPDATE events
+SET metadata = metadata || '{"processed": true, "processed_at": "2025-12-01"}'::jsonb
+WHERE id = 1;
 
--- Remove a nested key
-UPDATE transactions
-SET metadata = metadata #- '{payment,raw_response}'
-WHERE id = $1;
+-- 2. Remove a key: use #- operator
+UPDATE events
+SET metadata = metadata #- '{retry_count}'
+WHERE metadata ? 'retry_count';
 
--- Conditional set — only if key absent
-UPDATE transactions
-SET metadata = jsonb_set(metadata, '{processed_at}', to_jsonb(NOW()::text), true)
-WHERE metadata -> 'processed_at' IS NULL;
+-- 3. Conditional set only if key missing
+-- Fix: jsonb_set expects path as text[] ('{key}'), not text ('key')
+UPDATE events
+SET metadata = jsonb_set(
+  metadata,
+  '{status}'::text[],         -- correct: text array
+  '"pending"'::jsonb,
+  true                        -- create_if_missing = true
+)
+WHERE NOT (metadata ? 'status');
 
--- Aggregate JSONB arrays across rows
-SELECT jsonb_agg(elem)
-FROM transactions t, jsonb_array_elements(t.metadata -> 'tags') AS elem
-WHERE t.workspace_id = $1;
+-- 4. Increment a numeric field
+UPDATE events
+SET metadata = jsonb_set(
+  metadata,
+  '{retry_count}'::text[],
+  ((coalesce(metadata->>'retry_count', '0')::int + 1)::text)::jsonb
+)
+WHERE metadata ? 'retry_count';
+
+-- 5. Append to JSONB array
+UPDATE events
+SET metadata = jsonb_set(
+  metadata,
+  '{tags}'::text[],
+  (metadata->'tags') || '["archived"]'::jsonb
+)
+WHERE metadata ? 'tags';
